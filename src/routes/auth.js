@@ -1,5 +1,6 @@
 import User from '../models/User.js';
 import Token from '../models/Token.js';
+import emailQueue from '../queues/emailQueue.js';
 
 export default async function authRoutes(fastify, options) {
   // Registration
@@ -44,6 +45,13 @@ export default async function authRoutes(fastify, options) {
       await user.save();
 
       const token = fastify.jwt.sign({ id: user._id, email: user.email });
+
+      // Enqueue welcome email job (background)
+      try {
+        await emailQueue.add('sendWelcome', { email: user.email, name: user.name }, { attempts: 3, backoff: 5000 });
+      } catch (qErr) {
+        fastify.log.warn('Failed to enqueue welcome email job:', qErr);
+      }
 
       reply.code(201).send({
         message: 'User registered successfully',
