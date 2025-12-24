@@ -1,0 +1,280 @@
+import User from '../models/User.js';
+import bcrypt from 'bcrypt';
+
+export default async function userRoutes(fastify, options) {
+  // Get current user profile
+  fastify.get('/profile', {
+    schema: {
+      description: 'Get current user profile',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: {
+          description: 'User profile',
+          type: 'object',
+          properties: {
+            user: { $ref: 'User#' }
+          }
+        },
+        401: { $ref: 'Error#' },
+        404: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate]
+  }, async (request, reply) => {
+    try {
+      const user = await User.findById(request.user.id);
+      if (!user) {
+        return reply.code(404).send({ error: 'User not found' });
+      }
+      reply.send({ user });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+
+  // Edit profile
+  fastify.patch('/profile', {
+    schema: {
+      description: 'Update current user profile',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      body: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          email: { type: 'string', format: 'email' }
+        }
+      },
+      response: {
+        200: {
+          description: 'Profile updated successfully',
+          type: 'object',
+          properties: {
+            message: { type: 'string' },
+            user: { $ref: 'User#' }
+          }
+        },
+        400: { $ref: 'Error#' },
+        401: { $ref: 'Error#' },
+        404: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate]
+  }, async (request, reply) => {
+    try {
+      const { name, email } = request.body;
+      const updateData = {};
+
+      if (name) updateData.name = name;
+      if (email) {
+        const existingUser = await User.findOne({ 
+          email, 
+          _id: { $ne: request.user.id } 
+        });
+        if (existingUser) {
+          return reply.code(400).send({ error: 'Email already in use' });
+        }
+        updateData.email = email;
+      }
+
+      const user = await User.findByIdAndUpdate(
+        request.user.id,
+        updateData,
+        { new: true, runValidators: true }
+      );
+
+      if (!user) {
+        return reply.code(404).send({ error: 'User not found' });
+      }
+
+      reply.send({ message: 'Profile updated successfully', user });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+
+  // Change password
+  fastify.patch('/change-password', {
+    schema: {
+      description: 'Change user password',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      body: {
+        type: 'object',
+        required: ['currentPassword', 'newPassword'],
+        properties: {
+          currentPassword: { type: 'string' },
+          newPassword: { type: 'string', minLength: 6 }
+        }
+      },
+      response: {
+        200: {
+          description: 'Password changed successfully',
+          type: 'object',
+          properties: {
+            message: { type: 'string' }
+          }
+        },
+        401: { $ref: 'Error#' },
+        404: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate]
+  }, async (request, reply) => {
+    try {
+      const { currentPassword, newPassword } = request.body;
+
+      const user = await User.findById(request.user.id);
+      if (!user) {
+        return reply.code(404).send({ error: 'User not found' });
+      }
+
+      const isPasswordValid = await user.comparePassword(currentPassword);
+      if (!isPasswordValid) {
+        return reply.code(401).send({ error: 'Current password is incorrect' });
+      }
+
+      user.password = newPassword;
+      await user.save();
+
+      reply.send({ message: 'Password changed successfully' });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+
+  // Get all users (Admin only)
+  fastify.get('/users', {
+    schema: {
+      description: 'Get all users (Admin only)',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      response: {
+        200: {
+          description: 'List of users',
+          type: 'object',
+          properties: {
+            users: {
+              type: 'array',
+              items: { $ref: 'User#' }
+            },
+            count: { type: 'number' }
+          }
+        },
+        401: { $ref: 'Error#' },
+        403: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate, fastify.authorize('admin')]
+  }, async (request, reply) => {
+    try {
+      const users = await User.find().select('-password');
+      reply.send({ users, count: users.length });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+
+  // Change user status (Admin only)
+  fastify.patch('/users/:id/status', {
+    schema: {
+      description: 'Change user status (Admin only)',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      params: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' }
+        }
+      },
+      body: {
+        type: 'object',
+        required: ['status'],
+        properties: {
+          status: { type: 'string', enum: ['active', 'inactive'] }
+        }
+      },
+      response: {
+        200: {
+          description: 'User status updated',
+          type: 'object',
+          properties: {
+            message: { type: 'string' },
+            user: { $ref: 'User#' }
+          }
+        },
+        401: { $ref: 'Error#' },
+        403: { $ref: 'Error#' },
+        404: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate, fastify.authorize('admin')]
+  }, async (request, reply) => {
+    try {
+      const { id } = request.params;
+      const { status } = request.body;
+
+      const user = await User.findByIdAndUpdate(
+        id,
+        { status },
+        { new: true }
+      );
+
+      if (!user) {
+        return reply.code(404).send({ error: 'User not found' });
+      }
+
+      reply.send({ message: 'User status updated successfully', user });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+
+  // Delete user (Admin only)
+  fastify.delete('/users/:id', {
+    schema: {
+      description: 'Delete user (Admin only)',
+      tags: ['Users'],
+      security: [{ bearerAuth: [] }],
+      params: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' }
+        }
+      },
+      response: {
+        200: {
+          description: 'User deleted',
+          type: 'object',
+          properties: {
+            message: { type: 'string' }
+          }
+        },
+        400: { $ref: 'Error#' },
+        401: { $ref: 'Error#' },
+        403: { $ref: 'Error#' },
+        404: { $ref: 'Error#' }
+      }
+    },
+    preHandler: [fastify.authenticate, fastify.authorize('admin')]
+  }, async (request, reply) => {
+    try {
+      const { id } = request.params;
+
+      if (id === request.user.id) {
+        return reply.code(400).send({ error: 'Cannot delete your own account' });
+      }
+
+      const user = await User.findByIdAndDelete(id);
+
+      if (!user) {
+        return reply.code(404).send({ error: 'User not found' });
+      }
+
+      reply.send({ message: 'User deleted successfully' });
+    } catch (error) {
+      reply.code(500).send({ error: error.message });
+    }
+  });
+}
