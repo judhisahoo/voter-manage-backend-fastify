@@ -2,12 +2,14 @@
   "name": "voter-management-fastify-api",
   "version": "1.0.0",
   "description": "Fastify REST API for Voter Management",
-  "main": "src/server.js",
+  "main": "dist/server.js",
   "type": "module",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "nodemon src/server.js",
-    "worker": "node src/workers/emailWorker.js"
+    "build": "tsc",
+    "start": "ts-node src/server.ts",
+    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "worker": "ts-node src/workers/emailWorker.ts",
+    "dev:worker": "ts-node-dev --respawn --transpile-only src/workers/emailWorker.ts"
   },
   "keywords": ["fastify", "mongodb", "rest-api"],
   "author": "",
@@ -28,7 +30,14 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.0",
-    "pino-pretty": "^9.0.0"
+    "pino-pretty": "^9.0.0",
+    "typescript": "^5.5.0",
+    "ts-node": "^10.9.1",
+    "ts-node-dev": "^2.0.0",
+    "@types/node": "^20.5.0",
+    "@types/bull": "^3.15.7",
+    "@types/nodemailer": "^6.4.7",
+    "@types/bcrypt": "^5.0.0"
   }
 
 }
